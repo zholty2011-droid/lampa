@@ -10,7 +10,7 @@
     if (window.anime_hub_ready) return;
     window.anime_hub_ready = true;
 
-    var VERSION   = '1.4.0';
+    var VERSION   = '1.4.1';
     var STORE     = 'anime_hub_data';
     var HIDE      = 'anime_hub_hide';
     var HUB       = 'anime_hub';
@@ -21,7 +21,7 @@
     var ADULT     = 'anime_hub_adult';
     var SYNC_URL  = 'anime_hub_sync_url';
     var SYNC_CODE = 'anime_hub_sync_code';
-    var SYNC_BASE = ''; // адрес базы по умолчанию, чтобы не вводить его пультом
+    var SYNC_BASE = 'https://lampa-9f79a-default-rtdb.firebaseio.com'; // чтобы не вводить адрес пультом, закрыта кодом в правилах
     var HOUR      = 36e5;
     var NEWS_LIMIT = 200; // сколько аниме проверять на новые серии
     var NEWS_DAYS  = 60;  // сколько дней держать непросмотренную новинку в списке
