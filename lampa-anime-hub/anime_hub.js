@@ -10,7 +10,7 @@
     if (window.anime_hub_ready) return;
     window.anime_hub_ready = true;
 
-    var VERSION   = '1.4.1';
+    var VERSION   = '1.4.2';
     var STORE     = 'anime_hub_data';
     var HIDE      = 'anime_hub_hide';
     var HUB       = 'anime_hub';
@@ -508,9 +508,9 @@
 
         /**
          * Страница с учётом фильтра keep: скрытое может съесть её почти целиком,
-         * поэтому добираем следующими, пока не наберётся min карточек (не больше 5 запросов)
+         * поэтому добираем следующими, пока не наберётся min карточек (не больше limit запросов, обычно 5)
          */
-        this.filled = function (load, page, keep, min, done, fail) {
+        this.filled = function (load, page, keep, min, done, fail, limit) {
             var results = [];
             var tries   = 0;
 
@@ -519,7 +519,7 @@
                     results = results.concat(json.results.filter(keep));
                     tries++;
 
-                    if (results.length < min && page < json.total_pages && tries < 5) {
+                    if (results.length < min && page < json.total_pages && tries < (limit || 5)) {
                         page++;
                         next();
                     }
@@ -659,9 +659,17 @@
     /* ------------------------------ Возраст 18+ ------------------------------ */
 
     /**
-     * В списках TMDB возраста нет, а спрашивать его для каждой карточки — слишком много запросов.
-     * Поэтому раз в неделю загружаем весь перечень аниме 18+ (около 30 страниц) и сверяемся с ним
+     * Одному рейтингу США верить нельзя: TV-MA в TMDB стоит и у детского «Син-тяна», и у сотни тайтлов,
+     * которые больше никто не оценивал. Поэтому 18+ — это взрослый рейтинг в США и ещё минимум в двух странах.
+     * Перечень вшит в плагин, раз в неделю в фоне обновляется (около 80 небольших запросов)
      */
+    var ADULT_RULES = [['US'], ['DE', '18'], ['GB', '18'], ['BR', '18'], ['KR', '19'], ['FR', '18'], ['RU', '18+'], ['ES', '18'], ['SG', 'M18|R21'], ['NL', '18'], ['HU', '18']];
+
+    var ADULT_SEED = {
+        tv: [889,1063,1095,1429,9343,9410,12598,16830,19855,31724,34121,34144,34742,35464,35935,36243,36983,37183,37584,37806,38420,42503,42671,42953,45125,45133,45782,45790,45860,45950,46227,46279,46671,56387,56998,61178,61374,61459,61752,61901,62745,63323,63330,64163,64196,64706,65764,65945,66053,66104,67043,67154,67674,69284,70637,71000,71018,71441,71834,72636,74083,74089,75208,75775,76757,77529,77939,80563,80564,80623,82591,83019,83103,87476,88803,90660,90937,92090,92602,93816,94404,94664,94925,96444,99071,99080,103830,107001,110642,112163,112166,114477,117933,118588,119495,127599,129600,133154,156898,194831,203704,209077,210945,210946,212568,213044,220286,223121,229926,236000,236338,238843,240411,246862,249812,249891,253811,255358,273051,276880,295357,299778,300054,312949,326247],
+        movie: [10494,13648,14282,18491,48624,133121,396263,665251,1218925,1263421,1322218]
+    };
+
     var Adult = {
         ids: {},
         busy: false,
@@ -680,9 +688,19 @@
         init: function () {
             var saved = Lampa.Storage.get(ADULT, '{}') || {};
 
-            (saved.ids || []).forEach(function (key) { this.ids[key] = 1; }, this);
+            // v: 2 — перечень по правилу нескольких стран, прежний был по одному рейтингу США
+            if (saved.v === 2 && saved.ids && saved.ids.length) {
+                saved.ids.forEach(function (key) { this.ids[key] = 1; }, this);
+            }
+            else {
+                saved = {};
 
-            if (!(saved.time > Date.now() - 7 * 24 * HOUR)) setTimeout(this.load.bind(this), 4000);
+                ['tv', 'movie'].forEach(function (type) {
+                    ADULT_SEED[type].forEach(function (id) { this.ids[type + ':' + id] = 1; }, this);
+                }, this);
+            }
+
+            if (!(saved.time > Date.now() - 7 * 24 * HOUR)) setTimeout(this.load.bind(this), 30000);
         },
 
         load: function () {
@@ -692,33 +710,53 @@
 
             var self  = this;
             var net   = new Lampa.Reguest();
-            var types = ['tv', 'movie'];
-            var found = {};
+            var queue = [];
+            var votes = {};
             var page  = 1;
 
-            (function next() {
-                var type = types[0];
+            ['tv', 'movie'].forEach(function (type) {
+                ADULT_RULES.forEach(function (rule) {
+                    queue.push({type: type, country: rule[0], query: rule[1] ?
+                        'certification_country=' + rule[0] + '&certification=' + encodeURIComponent(rule[1]) : adultRule(type)});
+                });
+            });
 
-                if (!type) {
-                    self.ids  = found;
+            (function next() {
+                var step = queue[0];
+
+                if (!step) {
                     self.busy = false;
 
-                    Lampa.Storage.set(ADULT, {time: Date.now(), ids: keys(found)});
+                    var ids = keys(votes).filter(function (key) { return votes[key].US && keys(votes[key]).length > 2; });
+
+                    // TMDB мог ответить пустыми списками — тогда остаёмся при прежнем
+                    if (ids.length < 50) return;
+
+                    self.ids = {};
+                    ids.forEach(function (key) { self.ids[key] = 1; });
+
+                    Lampa.Storage.set(ADULT, {v: 2, time: Date.now(), ids: ids});
 
                     return Store.listener.send('change', {card: null, key: '', where: 'adult'});
                 }
 
                 net.timeout(15000);
-                net.silent(tmdbUrl('discover/' + type + '?with_genres=16&with_original_language=ja&include_adult=false&sort_by=vote_count.desc&' + adultRule(type), 'page=' + page), function (json) {
-                    (json.results || []).forEach(function (card) { found[type + ':' + card.id] = 1; });
+                net.silent(tmdbUrl('discover/' + step.type + '?with_genres=16&with_original_language=ja&include_adult=false&sort_by=vote_count.desc&' + step.query, 'page=' + page), function (json) {
+                    (json.results || []).forEach(function (card) {
+                        var key = step.type + ':' + card.id;
+
+                        if (!votes[key]) votes[key] = {};
+
+                        votes[key][step.country] = 1;
+                    });
 
                     if (page < Math.min(json.total_pages || 1, 60)) page++;
                     else {
-                        types.shift();
+                        queue.shift();
                         page = 1;
                     }
 
-                    setTimeout(next, 150);
+                    setTimeout(next, 200);
                 }, function () {
                     // Неполный перечень не сохраняем: попробуем при следующем запуске
                     self.busy = false;
@@ -1815,6 +1853,9 @@
             if (mode === 'recs') return !Store.known(card);
             if (mode === 'search') return true; // искали явно — показываем и отмеченное
 
+            // TMDB отбирает 18+ только по рейтингу США, лишнее отсеиваем сами
+            if (filter.age && !Adult.has(card)) return false;
+
             return !(hideMarked() && Store.excluded(card));
         }
 
@@ -2098,7 +2139,7 @@
 
             if (local) done({results: Store.list(mode), page: 1, total_pages: 1});
             else if (mode === 'recs') loadRecs(done, fail);
-            else api.filled(mode === 'search' ? api.search(object.query) : api.discover(filter), page + 1, fresh, 18, done, fail);
+            else api.filled(mode === 'search' ? api.search(object.query) : api.discover(filter), page + 1, fresh, 18, done, fail, filter.age ? 40 : 5);
         }
 
         function fresh(card) {
