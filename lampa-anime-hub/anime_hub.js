@@ -10,7 +10,7 @@
     if (window.anime_hub_ready) return;
     window.anime_hub_ready = true;
 
-    var VERSION   = '1.3.2';
+    var VERSION   = '1.4.0';
     var STORE     = 'anime_hub_data';
     var HIDE      = 'anime_hub_hide';
     var HUB       = 'anime_hub';
@@ -19,6 +19,9 @@
     var HISTORY_LIMIT = 300;
     var NEWS      = 'anime_hub_news';
     var ADULT     = 'anime_hub_adult';
+    var SYNC_URL  = 'anime_hub_sync_url';
+    var SYNC_CODE = 'anime_hub_sync_code';
+    var SYNC_BASE = ''; // адрес базы по умолчанию, чтобы не вводить его пультом
     var HOUR      = 36e5;
     var NEWS_LIMIT = 200; // сколько аниме проверять на новые серии
     var NEWS_DAYS  = 60;  // сколько дней держать непросмотренную новинку в списке
@@ -110,7 +113,18 @@
         set_hide:     ['Скрывать просмотренное и непонравившееся', 'Приховувати переглянуте та те, що не сподобалося', 'Hide watched and disliked'],
         set_hide_d:   ['В топах и каталоге. В рекомендациях они скрыты всегда', 'У топах і каталозі. У рекомендаціях вони приховані завжди', 'In tops and the catalog. They never appear in recommendations'],
         set_reset:    ['Стереть все данные плагина', 'Стерти всі дані плагіна', 'Erase all plugin data'],
-        set_reset_d:  ['Отметки, «Смотреть позже» и история этого плагина', 'Позначки, «Дивитися пізніше» та історія цього плагіна', 'Marks, watch later and history of this plugin'],
+        set_reset_d:  ['Отметки, «Смотреть позже» и история. При синхронизации — на всех устройствах', 'Позначки, «Дивитися пізніше» та історія. Із синхронізацією — на всіх пристроях', 'Marks, watch later and history. With sync on, on all devices'],
+        sync_code:    ['Код синхронизации', 'Код синхронізації', 'Sync code'],
+        sync_code_d:  ['Одинаковый на всех устройствах, от 8 латинских букв и цифр', 'Однаковий на всіх пристроях, від 8 латинських літер і цифр', 'Same on every device, 8 or more letters and digits'],
+        sync_url:     ['Адрес базы Firebase', 'Адреса бази Firebase', 'Firebase database address'],
+        sync_now:     ['Синхронизировать сейчас', 'Синхронізувати зараз', 'Sync now'],
+        sync_off:     ['Выключена: нужен код и адрес базы', 'Вимкнена: потрібні код і адреса бази', 'Off: a code and a database address are needed'],
+        sync_bad:     ['Неверный адрес базы: он заканчивается на firebaseio.com или firebasedatabase.app', 'Неправильна адреса бази: вона закінчується на firebaseio.com або firebasedatabase.app', 'Wrong address: it ends with firebaseio.com or firebasedatabase.app'],
+        sync_short:   ['Код слишком короткий: нужно от 8 букв и цифр', 'Код закороткий: потрібно від 8 літер і цифр', 'The code is too short: use 8 or more letters and digits'],
+        sync_wait:    ['Синхронизация…', 'Синхронізація…', 'Syncing…'],
+        sync_ok:      ['Синхронизировано в', 'Синхронізовано о', 'Synced at'],
+        sync_denied:  ['Нет доступа: код не совпадает с кодом в правилах базы', 'Немає доступу: код не збігається з кодом у правилах бази', 'Access denied: the code does not match the database rules'],
+        sync_fail:    ['Нет связи с базой, попробую позже', 'Немає зв’язку з базою, спробую пізніше', 'Database is unreachable, will retry later'],
         done:         ['Готово', 'Готово', 'Done']
     };
 
@@ -325,7 +339,7 @@
         },
 
         reset: function () {
-            this.data = {cards: {}, history: {}, like: {}, dislike: {}, watched: {}, later: {}, track: {}, mute: {}};
+            this.data = {cards: {}, history: {}, like: {}, dislike: {}, watched: {}, later: {}, track: {}, mute: {}, sync: this.data.sync || {}};
             this.changed(null, 'all');
             News.draw();
         },
@@ -713,6 +727,310 @@
         }
     };
 
+    /* ------------------------------ Синхронизация ------------------------------ */
+
+    /**
+     * Своя база Firebase пользователя: {база}/hub/{код}. Сравниваем три версии каждой записи: здешнюю, облачную
+     * и общую с прошлого раза (Store.data.sync.base). Поэтому видно, кто именно изменил или удалил запись,
+     * и удалённое на одном устройстве не возвращается с другого. Отправляем только отличия
+     */
+    var Sync = {
+        PARTS: ['history', 'mute'].concat(MARKS),
+        busy: false,
+        dirty: true,
+        rev: null,
+        run: 0,
+        timer: 0,
+        status: 'sync_off',
+        time: 0,
+
+        value: function (name) {
+            // Lampa.Storage.get превратил бы код из цифр в число
+            return ((Lampa.Storage.value ? Lampa.Storage.value(name, '') : Lampa.Storage.get(name, '')) + '').trim();
+        },
+
+        // Адрес узла с данными или '' — тогда status объясняет, чего не хватает
+        address: function () {
+            var url  = (this.value(SYNC_URL) || SYNC_BASE).toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+            var code = this.value(SYNC_CODE).replace(/[^\w-]/g, '');
+
+            if (!url || !code) this.status = 'sync_off';
+            else if (!/\.(firebaseio\.com|firebasedatabase\.app)$/.test(url)) this.status = 'sync_bad';
+            else if (code.length < 8) this.status = 'sync_short';
+            else return 'https://' + url + '/hub/' + code;
+
+            return '';
+        },
+
+        text: function () {
+            var date = new Date(this.time);
+
+            return t(this.status) + (this.status === 'sync_ok' ? ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes()) : '');
+        },
+
+        show: function (status) {
+            this.status = status;
+
+            $('.ahub-sync').text(this.text());
+        },
+
+        // text/plain и POST вместо PATCH: без предварительного запроса CORS, с которым не справляются старые ТВ
+        request: function (url, body, done, fail) {
+            var xhr   = new XMLHttpRequest();
+            var ended = false;
+
+            function end(call, value) {
+                if (ended) return;
+                ended = true;
+                call(value);
+            }
+
+            xhr.open(body ? 'POST' : 'GET', url, true);
+            xhr.timeout = 20000;
+
+            if (body) xhr.setRequestHeader('Content-Type', 'text/plain;charset=UTF-8');
+
+            xhr.onload = function () {
+                var json;
+
+                if (xhr.status !== 200) return end(fail, xhr.status);
+
+                try { json = JSON.parse(xhr.responseText); }
+                catch (e) { return end(fail, 0); }
+
+                end(done, json);
+            };
+            xhr.onerror = xhr.ontimeout = function () { end(fail, 0); };
+
+            xhr.send(body ? JSON.stringify(body) : null);
+        },
+
+        // Firebase отдаёт поля объекта в другом порядке, поэтому сравниваем по содержанию
+        sign: function (value) {
+            return !value ? '' : typeof value === 'object' ? [value.t, value.s || 0, value.e || 0].join() : value + '';
+        },
+
+        merge: function (local, base, remote) {
+            var self = this;
+            var out  = {};
+
+            function when(value) { return value.t || value; }
+
+            this.PARTS.forEach(function (part) {
+                var l = local[part] || {}, b = base[part] || {}, r = remote[part] || {};
+                var all = {};
+
+                out[part] = {};
+
+                keys(l).concat(keys(r)).forEach(function (key) { all[key] = 1; });
+
+                keys(all).forEach(function (key) {
+                    var was = self.sign(b[key]);
+                    var value;
+
+                    if (self.sign(l[key]) === was) value = r[key];
+                    else if (self.sign(r[key]) === was) value = l[key];
+                    else if (!l[key] || !r[key]) value = l[key] || r[key];
+                    else value = when(l[key]) >= when(r[key]) ? l[key] : r[key];
+
+                    if (value) out[part][key] = value;
+                });
+            });
+
+            // Отметки, которые не уживаются вместе: на разных устройствах могли поставить обе, остаётся поздняя
+            [['like', 'dislike'], ['later', 'dislike'], ['later', 'watched']].forEach(function (pair) {
+                keys(out[pair[0]]).forEach(function (key) {
+                    var a = out[pair[0]][key], b = out[pair[1]][key];
+
+                    if (!b) return;
+                    if (a < b) delete out[pair[0]][key];
+                    else if (pair[1] === 'dislike') delete out.dislike[key];
+                });
+            });
+
+            return out;
+        },
+
+        // Что записать в облако, чтобы оно совпало с объединённым. null — удалить
+        diff: function (merged, remote, cards) {
+            var self  = this;
+            var patch = {};
+            var used  = {};
+            var have  = remote.cards || {};
+
+            this.PARTS.forEach(function (part) {
+                var m = merged[part], r = remote[part] || {};
+
+                keys(m).forEach(function (key) {
+                    if (part !== 'mute') used[key] = 1;
+                    if (self.sign(m[key]) !== self.sign(r[key])) patch[part + '/' + key] = m[key];
+                });
+
+                keys(r).forEach(function (key) {
+                    if (!m[key]) patch[part + '/' + key] = null;
+                });
+            });
+
+            keys(used).forEach(function (key) {
+                if (!have[key] && cards[key]) patch['cards/' + key] = cards[key];
+            });
+
+            keys(have).forEach(function (key) {
+                if (!used[key]) patch['cards/' + key] = null;
+            });
+
+            return patch;
+        },
+
+        apply: function (merged, remote) {
+            var self    = this;
+            var data    = Store.data;
+            var changed = false;
+
+            this.PARTS.forEach(function (part) {
+                keys(merged[part]).concat(keys(data[part])).forEach(function (key) {
+                    var value = merged[part][key];
+
+                    if (self.sign(value) === self.sign(data[part][key])) return;
+
+                    changed = true;
+
+                    // Новую серию посмотрели на другом устройстве
+                    if (part === 'history' && value && News.covers(key, value.s, value.e)) delete data.track[key].n;
+                });
+
+                data[part] = merged[part];
+            });
+
+            keys(remote.cards || {}).forEach(function (key) {
+                if (!data.cards[key]) data.cards[key] = remote.cards[key];
+            });
+
+            return changed;
+        },
+
+        // Держится в самих данных: пропадут они — пропадёт и точка отсчёта, и пустота не сойдёт за удаление
+        remember: function (url, merged) {
+            Store.data.sync = {url: url, base: merged};
+            Store.save();
+        },
+
+        start: function () {
+            var self = this;
+            var url  = this.address();
+
+            clearTimeout(this.timer);
+
+            if (this.busy) return;
+            if (!url) return this.show(this.status);
+
+            var run = this.run;
+
+            this.busy = true;
+            this.show('sync_wait');
+
+            function alive() { return run === self.run; }
+
+            function finish(status) {
+                if (!alive()) return;
+
+                self.busy = false;
+
+                if (status === 'sync_ok') self.time = Date.now();
+
+                self.show(status);
+                self.plan(self.dirty && status === 'sync_ok' ? 3000 : 120000);
+            }
+
+            function fail(code) {
+                if (!alive()) return;
+
+                self.dirty = true;
+                finish(code === 401 || code === 403 ? 'sync_denied' : 'sync_fail');
+            }
+
+            // Сначала только номер версии: весь список незачем качать, если ничего не менялось
+            this.request(url + '/rev.json', null, function (rev) {
+                if (!alive()) return;
+                if (rev && rev === self.rev && !self.dirty) return finish('sync_ok');
+
+                self.request(url + '.json', null, function (remote) {
+                    if (!alive()) return;
+
+                    remote = remote || {};
+
+                    var old    = Store.data.sync;
+                    // Базу очистили или она новая — сравнивать не с чем, просто объединяем
+                    var base   = old && old.url === url && remote.rev ? old.base : {};
+                    var merged = self.merge(Store.data, base, remote);
+                    var patch  = self.diff(merged, remote, Store.data.cards);
+                    var copy   = Lampa.Arrays.clone(merged);
+
+                    if (self.apply(merged, remote)) {
+                        self.quiet = true;
+                        Store.changed(null, 'sync');
+                        self.quiet = false;
+
+                        News.draw();
+                        News.plan(5000);
+                    }
+
+                    self.dirty = false;
+
+                    if (!keys(patch).length && remote.rev) {
+                        self.rev = rev;
+                        self.remember(url, copy);
+
+                        return finish('sync_ok');
+                    }
+
+                    patch.rev = {'.sv': 'timestamp'};
+
+                    self.request(url + '.json?x-http-method-override=PATCH', patch, function () {
+                        if (!alive()) return;
+
+                        // Свою версию не запоминаем: рядом могло записать и другое устройство
+                        self.rev = null;
+                        self.remember(url, copy);
+                        finish('sync_ok');
+                    }, fail);
+                }, fail);
+            }, fail);
+        },
+
+        plan: function (delay) {
+            clearTimeout(this.timer);
+            this.timer = setTimeout(this.start.bind(this), delay);
+        },
+
+        // Поменяли код или адрес: ответы на прежние запросы больше не нужны
+        restart: function () {
+            this.run++;
+            this.busy  = false;
+            this.dirty = true;
+            this.rev   = null;
+            this.start();
+        },
+
+        init: function () {
+            var self = this;
+
+            Store.listener.follow('change', function (e) {
+                if (self.quiet || e.where === 'adult' || (e.where === 'news' && !e.card)) return;
+
+                self.dirty = true;
+
+                if (!self.busy && self.address()) self.plan(3000);
+            });
+
+            document.addEventListener('visibilitychange', function () {
+                if (!document.hidden && !self.busy && self.address()) self.plan(1000);
+            });
+
+            this.start();
+        }
+    };
+
     /* ------------------------------ Новые серии ------------------------------ */
 
     /**
@@ -953,14 +1271,18 @@
 
         // Запуск старой серии новинку не снимает
         played: function (card, season, episode) {
-            var item = Store.data.track[keyOf(card)];
+            if (this.covers(keyOf(card), season, episode)) this.seen(card);
+        },
 
-            if (!item || !item.n) return;
+        covers: function (key, season, episode) {
+            var item = Store.data.track[key];
+
+            if (!item || !item.n) return false;
 
             season  = parseInt(season) || 1;
             episode = parseInt(episode) || 0;
 
-            if (!episode || season > item.n.s || (season === item.n.s && episode >= item.n.e)) this.seen(card);
+            return !episode || season > item.n.s || (season === item.n.s && episode >= item.n.e);
         },
 
         mute: function (card) {
@@ -1827,13 +2149,20 @@
                 else remove(i);
             }
 
-            // В открытый в фоне список новая карточка попадает первой
-            if (local && e.card && keep(e.card) && !items.some(function (item) { return keyOf(item.data) === e.key; })) {
-                var was = last;
+            // В открытом списке появились карточки: из фона или с другого устройства
+            var list  = local ? Store.list(mode) : [];
+            var shown = items.map(function (item) { return keyOf(item.data); });
+
+            if (list.some(function (c) { return shown.indexOf(keyOf(c)) < 0; })) {
+                var was  = last;
+                var key  = items.filter(function (item) { return item.render(true) === was; }).map(function (item) { return keyOf(item.data); })[0];
 
                 clearItems();
-                append(Store.list(mode));
-                last = was && document.body.contains(was) ? was : items[0].render(true);
+                append(list);
+
+                var same = items.filter(function (item) { return keyOf(item.data) === key; })[0];
+
+                last = was && document.body.contains(was) ? was : (same || items[0]).render(true);
             }
 
             if (local) {
@@ -2025,6 +2354,24 @@
             }
         });
 
+        [[SYNC_CODE, 'sync_code', function () { return t('sync_code_d'); }], [SYNC_URL, 'sync_url', function () { return SYNC_BASE || 'https://…firebaseio.com'; }]].forEach(function (p) {
+            Lampa.SettingsApi.addParam({
+                component: HUB,
+                param: {name: p[0], type: 'input', values: '', 'default': '', placeholder: ''},
+                field: {name: t(p[1]), description: p[2]()},
+                onRender: function (item) { item.attr('data-string', 'true'); },
+                onChange: function () { Sync.restart(); }
+            });
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: HUB,
+            param: {name: 'anime_hub_sync_now', type: 'button'},
+            field: {name: t('sync_now'), description: ' '},
+            onRender: function (item) { item.find('.settings-param__descr').addClass('ahub-sync').text(Sync.text()); },
+            onChange: function () { Sync.restart(); }
+        });
+
         Lampa.SettingsApi.addParam({
             component: HUB,
             param: {name: 'anime_hub_reset', type: 'button'},
@@ -2119,6 +2466,7 @@
         addMenu();
         News.init();
         Adult.init();
+        Sync.init();
 
         Lampa.Component.add(HUB, Hub);
         Lampa.Component.add(GRID, Grid);
