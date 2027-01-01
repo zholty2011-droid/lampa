@@ -10,6 +10,7 @@
     if (window.anime_hub_ready) return;
     window.anime_hub_ready = true;
 
+    var VERSION   = '1.3.1';
     var STORE     = 'anime_hub_data';
     var HIDE      = 'anime_hub_hide';
     var HUB       = 'anime_hub';
@@ -103,6 +104,9 @@
         net_error:    ['Не удалось загрузить данные', 'Не вдалося завантажити дані', 'Failed to load data'],
         net_hint:     ['Проверьте интернет или включите прокси TMDB в настройках Lampa', 'Перевірте інтернет або увімкніть проксі TMDB у налаштуваннях Lampa', 'Check the connection or enable the TMDB proxy in Lampa settings'],
         old_app:      ['Аниме Хаб: нужна Lampa 3.0 или новее', 'Аніме Хаб: потрібна Lampa 3.0 або новіша', 'Anime Hub requires Lampa 3.0 or newer'],
+        version:      ['Версия', 'Версія', 'Version'],
+        adult_on:     ['Раздел 18+ включён', 'Розділ 18+ увімкнено', '18+ section is on'],
+        adult_off:    ['Раздел 18+ скрыт: включён детский профиль Lampa', 'Розділ 18+ приховано: увімкнено дитячий профіль Lampa', '18+ section is hidden: a Lampa child profile is active'],
         set_hide:     ['Скрывать просмотренное и непонравившееся', 'Приховувати переглянуте та те, що не сподобалося', 'Hide watched and disliked'],
         set_hide_d:   ['В топах и каталоге. В рекомендациях они скрыты всегда', 'У топах і каталозі. У рекомендаціях вони приховані завжди', 'In tops and the catalog. They never appear in recommendations'],
         set_reset:    ['Стереть все данные плагина', 'Стерти всі дані плагіна', 'Erase all plugin data'],
@@ -1990,6 +1994,16 @@
 
     function addSettings() {
         Lampa.SettingsApi.addComponent({component: HUB, name: t('title'), icon: ICONS.hub});
+
+        Lampa.SettingsApi.addParam({
+            component: HUB,
+            param: {name: 'anime_hub_version', type: 'static'},
+            field: {name: t('version') + ' ' + VERSION, description: ' '},
+            onRender: function (item) {
+                // Профиль могли сменить, поэтому состояние читаем при каждом открытии настроек
+                item.find('.settings-param__descr').text(t(Adult.allowed() ? 'adult_on' : 'adult_off'));
+            }
+        });
 
         Lampa.SettingsApi.addParam({
             component: HUB,
