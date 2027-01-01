@@ -10,7 +10,7 @@
     if (window.anime_hub_ready) return;
     window.anime_hub_ready = true;
 
-    var VERSION   = '1.4.2';
+    var VERSION   = '1.5.0';
     var STORE     = 'anime_hub_data';
     var HIDE      = 'anime_hub_hide';
     var HUB       = 'anime_hub';
@@ -79,7 +79,7 @@
         f_rating:     ['Рейтинг', 'Рейтинг', 'Rating'],
         f_status:     ['Статус', 'Статус', 'Status'],
         f_age:        ['Возраст', 'Вік', 'Age'],
-        adult_title:  ['Аниме 18+', 'Аніме 18+', 'Anime 18+'],
+        age_title:    ['Аниме', 'Аніме', 'Anime'],
         f_reset:      ['Сбросить', 'Скинути', 'Reset'],
         f_apply:      ['Показать', 'Показати', 'Apply'],
         any:          ['Любой', 'Будь-який', 'Any'],
@@ -108,8 +108,8 @@
         net_hint:     ['Проверьте интернет или включите прокси TMDB в настройках Lampa', 'Перевірте інтернет або увімкніть проксі TMDB у налаштуваннях Lampa', 'Check the connection or enable the TMDB proxy in Lampa settings'],
         old_app:      ['Аниме Хаб: нужна Lampa 3.0 или новее', 'Аніме Хаб: потрібна Lampa 3.0 або новіша', 'Anime Hub requires Lampa 3.0 or newer'],
         version:      ['Версия', 'Версія', 'Version'],
-        adult_on:     ['Раздел 18+ включён', 'Розділ 18+ увімкнено', '18+ section is on'],
-        adult_off:    ['Раздел 18+ скрыт: включён детский профиль Lampa', 'Розділ 18+ приховано: увімкнено дитячий профіль Lampa', '18+ section is hidden: a Lampa child profile is active'],
+        adult_on:     ['Разделы 16+ и 18+ включены', 'Розділи 16+ і 18+ увімкнено', '16+ and 18+ sections are on'],
+        adult_off:    ['Разделы 16+ и 18+ скрыты: включён детский профиль Lampa', 'Розділи 16+ і 18+ приховано: увімкнено дитячий профіль Lampa', '16+ and 18+ sections are hidden: a Lampa child profile is active'],
         set_hide:     ['Скрывать просмотренное и непонравившееся', 'Приховувати переглянуте та те, що не сподобалося', 'Hide watched and disliked'],
         set_hide_d:   ['В топах и каталоге. В рекомендациях они скрыты всегда', 'У топах і каталозі. У рекомендаціях вони приховані завжди', 'In tops and the catalog. They never appear in recommendations'],
         set_reset:    ['Стереть все данные плагина', 'Стерти всі дані плагіна', 'Erase all plugin data'],
@@ -458,7 +458,11 @@
 
         if (words.length)  query.push('with_keywords=' + words.join(','));
         if (votes)         query.push('vote_count.gte=' + votes);
-        if (filter.age)    query.push(adultRule(filter.type));
+        if (filter.age === '18') query.push(adultRule(filter.type));
+
+        // Фильмов 16+ мало, без сужения их пришлось бы искать по десяткам страниц. Германия покрывает почти все
+        if (filter.age === '16' && !tv) query.push('certification_country=DE&certification=' + encodeURIComponent('16|18'));
+
         if (filter.rating) query.push('vote_average.gte=' + filter.rating);
 
         if (filter.year) {
@@ -660,47 +664,55 @@
 
     /**
      * Одному рейтингу США верить нельзя: TV-MA в TMDB стоит и у детского «Син-тяна», и у сотни тайтлов,
-     * которые больше никто не оценивал. Поэтому 18+ — это взрослый рейтинг в США и ещё минимум в двух странах.
-     * Перечень вшит в плагин, раз в неделю в фоне обновляется (около 80 небольших запросов)
+     * которые больше никто не оценивал. Поэтому сверяем страны:
+     *   18+ — взрослый рейтинг в США и ещё минимум в двух странах;
+     *   16+ — не меньше 16 в четырёх странах или в трёх, если где-то 18. Детский рейтинг США исключает.
+     * Перечень вшит в плагин, раз в две недели обновляется в фоне
      */
-    var ADULT_RULES = [['US'], ['DE', '18'], ['GB', '18'], ['BR', '18'], ['KR', '19'], ['FR', '18'], ['RU', '18+'], ['ES', '18'], ['SG', 'M18|R21'], ['NL', '18'], ['HU', '18']];
+    var ADULT_RULES = {
+        18: [['US'], ['DE', '18'], ['GB', '18'], ['BR', '18'], ['KR', '19'], ['FR', '18'], ['RU', '18+'], ['ES', '18'], ['SG', 'M18|R21'], ['NL', '18'], ['HU', '18']],
+        16: [['DE', '16'], ['BR', '16'], ['FR', '16'], ['RU', '16+'], ['ES', '16'], ['SG', 'NC16'], ['NL', '16']]
+    };
 
     var ADULT_SEED = {
-        tv: [889,1063,1095,1429,9343,9410,12598,16830,19855,31724,34121,34144,34742,35464,35935,36243,36983,37183,37584,37806,38420,42503,42671,42953,45125,45133,45782,45790,45860,45950,46227,46279,46671,56387,56998,61178,61374,61459,61752,61901,62745,63323,63330,64163,64196,64706,65764,65945,66053,66104,67043,67154,67674,69284,70637,71000,71018,71441,71834,72636,74083,74089,75208,75775,76757,77529,77939,80563,80564,80623,82591,83019,83103,87476,88803,90660,90937,92090,92602,93816,94404,94664,94925,96444,99071,99080,103830,107001,110642,112163,112166,114477,117933,118588,119495,127599,129600,133154,156898,194831,203704,209077,210945,210946,212568,213044,220286,223121,229926,236000,236338,238843,240411,246862,249812,249891,253811,255358,273051,276880,295357,299778,300054,312949,326247],
-        movie: [10494,13648,14282,18491,48624,133121,396263,665251,1218925,1263421,1322218]
+        movie16: [9323,12140,15999,64847,75629,144288,260516,283566,400136,573730,631132,839100,930821,965244,1014505,1056133,1083862,1311031,1333100,1539104],
+        movie18: [10494,13648,14282,18491,48624,133121,396263,665251,1218925,1263421,1322218],
+        tv16: [890,11279,13916,28061,30981,30991,35138,35973,38464,42421,42951,43865,45845,46195,46440,50712,60728,60808,61223,61440,63576,64375,65249,65292,65439,65931,65942,67011,67710,69346,73946,74095,78239,80477,80504,80662,85937,85940,88061,91270,93149,95479,99769,99772,100567,103157,103409,104711,105009,105556,112940,114410,114868,114892,117465,120155,120241,123249,123528,127532,128510,132917,138357,154494,158373,195081,198152,199920,203740,204266,204635,204716,206799,207332,207784,207840,208891,211057,213830,214540,215401,216074,217710,217766,218843,223119,229743,229906,231677,235389,236385,244808,247367,252425,255107,256324,258348,259544,259787,260463,260823,261091,270603,280038,284445,296232,301944,316973,320909],
+        tv18: [889,1063,1095,1429,9343,9410,12598,16830,19855,31724,34121,34144,34742,35464,35935,36243,36983,37183,37584,37806,38420,42503,42671,42953,45125,45133,45782,45790,45860,45950,46227,46279,46671,56387,56998,61178,61374,61459,61752,61901,62745,63323,63330,64163,64196,64706,65764,65945,66053,66104,67043,67154,67674,69284,70637,71000,71018,71441,71834,72636,74083,74089,75208,75775,76757,77529,77939,80563,80564,80623,82591,83019,83103,87476,88803,90660,90937,92090,92602,93816,94404,94664,94925,96444,99071,99080,103830,107001,110642,112163,112166,114477,117933,118588,119495,127599,129600,133154,156898,194831,203704,209077,210945,210946,212568,213044,220286,223121,229926,236000,236338,238843,240411,246862,249812,249891,253811,255358,273051,276880,295357,299778,300054,312949,326247]
     };
 
     var Adult = {
-        ids: {},
+        ids: {}, // 'tv:1' -> 18 или 16
         busy: false,
 
-        // В детском профиле 18+ не предлагаем
+        // В детском профиле 16+ и 18+ не предлагаем
         allowed: function () {
             var permit = Lampa.Account && Lampa.Account.Permit;
 
             return !(permit && permit.child);
         },
 
-        has: function (card) {
-            return Boolean(this.ids[keyOf(card)]);
+        // 18, 16 или 0
+        level: function (card) {
+            return this.ids[keyOf(card)] || 0;
         },
 
         init: function () {
             var saved = Lampa.Storage.get(ADULT, '{}') || {};
 
-            // v: 2 — перечень по правилу нескольких стран, прежний был по одному рейтингу США
-            if (saved.v === 2 && saved.ids && saved.ids.length) {
-                saved.ids.forEach(function (key) { this.ids[key] = 1; }, this);
-            }
+            // v: 3 — с уровнями 16+ и 18+, прежние перечни не подходят
+            if (saved.v === 3 && saved.ids) this.ids = saved.ids;
             else {
                 saved = {};
 
-                ['tv', 'movie'].forEach(function (type) {
-                    ADULT_SEED[type].forEach(function (id) { this.ids[type + ':' + id] = 1; }, this);
+                [18, 16].forEach(function (level) {
+                    ['tv', 'movie'].forEach(function (type) {
+                        (ADULT_SEED[type + level] || []).forEach(function (id) { this.ids[type + ':' + id] = level; }, this);
+                    }, this);
                 }, this);
             }
 
-            if (!(saved.time > Date.now() - 7 * 24 * HOUR)) setTimeout(this.load.bind(this), 30000);
+            if (!(saved.time > Date.now() - 14 * 24 * HOUR)) setTimeout(this.load.bind(this), 30000);
         },
 
         load: function () {
@@ -713,13 +725,38 @@
             var queue = [];
             var votes = {};
             var page  = 1;
+            var fails = 0;
+
+            function rule(country, rating) {
+                return 'certification_country=' + country + '&certification=' + encodeURIComponent(rating);
+            }
 
             ['tv', 'movie'].forEach(function (type) {
-                ADULT_RULES.forEach(function (rule) {
-                    queue.push({type: type, country: rule[0], query: rule[1] ?
-                        'certification_country=' + rule[0] + '&certification=' + encodeURIComponent(rule[1]) : adultRule(type)});
+                // У страны бывает и 16, и 18 для одного тайтла: 18 важнее, поэтому идёт вторым
+                [16, 18].forEach(function (level) {
+                    ADULT_RULES[level].forEach(function (r) {
+                        queue.push({type: type, country: r[0], level: level, query: r[1] ? rule(r[0], r[1]) : adultRule(type)});
+                    });
                 });
+
+                queue.push({type: type, country: 'KIDS', level: 0, query: rule('US', type === 'tv' ? 'TV-PG|TV-G|TV-Y|TV-Y7' : 'PG|G')});
             });
+
+            function levelOf(vote) {
+                var strict = 0; // стран с 18, кроме США
+                var all    = 0; // стран с 16 и выше
+
+                keys(vote).forEach(function (country) {
+                    if (country === 'US' || country === 'KIDS') return;
+                    if (vote[country] === 18) strict++;
+                    if (country !== 'HU') all++; // Венгрия ставит 16 почти всем, берём только её 18
+                });
+
+                if (vote.US && strict > 1) return 18;
+                if ('KIDS' in vote) return 0;
+
+                return all > 3 || (all === 3 && strict) ? 16 : 0;
+            }
 
             (function next() {
                 var step = queue[0];
@@ -727,15 +764,20 @@
                 if (!step) {
                     self.busy = false;
 
-                    var ids = keys(votes).filter(function (key) { return votes[key].US && keys(votes[key]).length > 2; });
+                    var ids = {};
+
+                    keys(votes).forEach(function (key) {
+                        var level = levelOf(votes[key]);
+
+                        if (level) ids[key] = level;
+                    });
 
                     // TMDB мог ответить пустыми списками — тогда остаёмся при прежнем
-                    if (ids.length < 50) return;
+                    if (keys(ids).length < 100) return;
 
-                    self.ids = {};
-                    ids.forEach(function (key) { self.ids[key] = 1; });
+                    self.ids = ids;
 
-                    Lampa.Storage.set(ADULT, {v: 2, time: Date.now(), ids: ids});
+                    Lampa.Storage.set(ADULT, {v: 3, time: Date.now(), ids: ids});
 
                     return Store.listener.send('change', {card: null, key: '', where: 'adult'});
                 }
@@ -747,8 +789,10 @@
 
                         if (!votes[key]) votes[key] = {};
 
-                        votes[key][step.country] = 1;
+                        votes[key][step.country] = step.level;
                     });
+
+                    fails = 0;
 
                     if (page < Math.min(json.total_pages || 1, 60)) page++;
                     else {
@@ -758,6 +802,8 @@
 
                     setTimeout(next, 200);
                 }, function () {
+                    if (++fails < 4) return setTimeout(next, 5000);
+
                     // Неполный перечень не сохраняем: попробуем при следующем запуске
                     self.busy = false;
                 });
@@ -1479,7 +1525,9 @@
 
         view.find('.ahub-badges,.ahub-age').remove();
 
-        if (Adult.has(card)) view.append('<div class="ahub-age">18+</div>');
+        var age = Adult.level(card);
+
+        if (age) view.append('<div class="ahub-age ahub-age--' + age + '">' + age + '+</div>');
 
         MARKS.forEach(function (where) {
             if (Store.has(where, card)) html += '<div class="ahub-badge ahub-badge--' + where + '">' + ICONS[where] + '</div>';
@@ -1600,8 +1648,8 @@
             };
         }
 
-        function adultTile() {
-            return {title: '18+', onEnter: function () { openCatalog({age: '18'}, t('adult_title')); }};
+        function ageTile(age) {
+            return {title: age + '+', onEnter: function () { openCatalog({age: age}, t('age_title') + ' ' + age + '+'); }};
         }
 
         function menuRow(done) {
@@ -1611,7 +1659,7 @@
                 {title: t('recs_short'), icon: ICONS.recs, onEnter: openRecs}
             ];
 
-            if (Adult.allowed()) tiles.splice(1, 0, adultTile());
+            if (Adult.allowed()) tiles.splice(1, 0, ageTile('18'), ageTile('16'));
 
             LISTS.forEach(function (where) {
                 tiles.push({title: t(where), icon: ICONS[where], where: where, count: Store.list(where).length, onEnter: function () { openList(where); }});
@@ -1634,7 +1682,7 @@
         }
 
         function genresRow(done) {
-            var adult = Adult.allowed() ? [adultTile()] : [];
+            var adult = Adult.allowed() ? [ageTile('18'), ageTile('16')] : [];
 
             done(tilesRow(t('genres'), adult.concat(GENRES.map(function (genre) {
                 return {title: t('g_' + genre.id), onEnter: function () {
@@ -1735,7 +1783,7 @@
                     return;
                 }
 
-                // Очистка целого списка или обновление перечня 18+
+                // Очистка целого списка или обновление перечня 16+ и 18+
                 if (!e.card) {
                     line.items.forEach(function (item) {
                         if (item.data && item.data.id) badges(item.data, item.render(), line.data.options);
@@ -1853,8 +1901,8 @@
             if (mode === 'recs') return !Store.known(card);
             if (mode === 'search') return true; // искали явно — показываем и отмеченное
 
-            // TMDB отбирает 18+ только по рейтингу США, лишнее отсеиваем сами
-            if (filter.age && !Adult.has(card)) return false;
+            // TMDB не умеет отбирать по нескольким странам сразу, лишнее отсеиваем сами
+            if (filter.age && Adult.level(card) !== parseInt(filter.age)) return false;
 
             return !(hideMarked() && Store.excluded(card));
         }
@@ -1941,8 +1989,8 @@
             }
 
             if (Adult.allowed()) {
-                button(t('f_age'), filter.age ? '18+' : t('any'), function () {
-                    choose(t('f_age'), [['', t('any')], ['18', '18+']], 'age');
+                button(t('f_age'), filter.age ? filter.age + '+' : t('any'), function () {
+                    choose(t('f_age'), [['', t('any')], ['16', '16+'], ['18', '18+']], 'age');
                 });
             }
 
@@ -2475,6 +2523,7 @@
             '.ahub-badge--watched{background:#2b8a3e}' +
             '.ahub-badge--later{background:#1864ab}' +
             '.ahub-age{position:absolute;right:.5em;top:.5em;z-index:2;padding:.25em .5em;border-radius:.4em;background:#c92a2a;color:#fff;font-size:.95em;font-weight:600;line-height:1.2}' +
+            '.ahub-age--16{background:#e8590c}' +
             '.ahub-dim .card__img{opacity:.35}' +
             '.ahub-seen{position:absolute;left:0;right:0;bottom:0;padding:.5em;font-size:.95em;text-align:left;background:rgba(0,0,0,.75);border-radius:0 0 1em 1em}' +
             '.ahub-seen--new{background:#d6336c;font-weight:600}' +
