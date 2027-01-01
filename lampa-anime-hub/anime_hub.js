@@ -17,6 +17,7 @@
     var DAY       = 60 * 24; // минут, для кеша запросов
     var HISTORY_LIMIT = 300;
     var NEWS      = 'anime_hub_news';
+    var ADULT     = 'anime_hub_adult';
     var HOUR      = 36e5;
     var NEWS_LIMIT = 200; // сколько аниме проверять на новые серии
     var NEWS_DAYS  = 60;  // сколько дней держать непросмотренную новинку в списке
@@ -73,6 +74,8 @@
         f_sort:       ['Сортировка', 'Сортування', 'Sort'],
         f_rating:     ['Рейтинг', 'Рейтинг', 'Rating'],
         f_status:     ['Статус', 'Статус', 'Status'],
+        f_age:        ['Возраст', 'Вік', 'Age'],
+        adult_title:  ['Аниме 18+', 'Аніме 18+', 'Anime 18+'],
         f_reset:      ['Сбросить', 'Скинути', 'Reset'],
         f_apply:      ['Показать', 'Показати', 'Apply'],
         any:          ['Любой', 'Будь-який', 'Any'],
@@ -397,7 +400,7 @@
     /* ------------------------------ TMDB ------------------------------ */
 
     function newFilter(extra) {
-        var filter = {type: 'tv', genres: [], year: '', sort: 'top', rating: 0, status: ''};
+        var filter = {type: 'tv', genres: [], year: '', sort: 'top', rating: 0, status: '', age: ''};
 
         for (var i in extra || {}) filter[i] = extra[i];
 
@@ -408,13 +411,18 @@
         return GENRES.filter(function (g) { return g.id === id; })[0];
     }
 
+    // Американский рейтинг: он в TMDB заполнен полнее всех, российский 18+ есть лишь у единиц
+    function adultRule(type) {
+        return 'certification_country=US&certification=' + (type === 'tv' ? 'TV-MA' : encodeURIComponent('R|NC-17'));
+    }
+
     function discoverPath(filter) {
         var tv     = filter.type === 'tv';
         var date   = tv ? 'first_air_date' : 'primary_release_date';
         var genres = [16];
         var words  = [];
         var query  = [];
-        var narrow = filter.genres.length || filter.year;
+        var narrow = filter.genres.length || filter.year || filter.age;
         var votes  = {top: narrow ? 40 : 200, popular: 5, 'new': 3, votes: 0}[filter.sort];
         var sort   = {top: 'vote_average.desc', popular: 'popularity.desc', 'new': date + '.desc', votes: 'vote_count.desc'}[filter.sort];
         var till   = dateString();
@@ -432,6 +440,7 @@
 
         if (words.length)  query.push('with_keywords=' + words.join(','));
         if (votes)         query.push('vote_count.gte=' + votes);
+        if (filter.age)    query.push(adultRule(filter.type));
         if (filter.rating) query.push('vote_average.gte=' + filter.rating);
 
         if (filter.year) {
@@ -628,6 +637,77 @@
             network.clear();
         };
     }
+
+    /* ------------------------------ Возраст 18+ ------------------------------ */
+
+    /**
+     * В списках TMDB возраста нет, а спрашивать его для каждой карточки — слишком много запросов.
+     * Поэтому раз в неделю загружаем весь перечень аниме 18+ (около 30 страниц) и сверяемся с ним
+     */
+    var Adult = {
+        ids: {},
+        busy: false,
+
+        // В детском профиле 18+ не предлагаем
+        allowed: function () {
+            var permit = Lampa.Account && Lampa.Account.Permit;
+
+            return !(permit && permit.child);
+        },
+
+        has: function (card) {
+            return Boolean(this.ids[keyOf(card)]);
+        },
+
+        init: function () {
+            var saved = Lampa.Storage.get(ADULT, '{}') || {};
+
+            (saved.ids || []).forEach(function (key) { this.ids[key] = 1; }, this);
+
+            if (!(saved.time > Date.now() - 7 * 24 * HOUR)) setTimeout(this.load.bind(this), 4000);
+        },
+
+        load: function () {
+            if (this.busy) return;
+
+            this.busy = true;
+
+            var self  = this;
+            var net   = new Lampa.Reguest();
+            var types = ['tv', 'movie'];
+            var found = {};
+            var page  = 1;
+
+            (function next() {
+                var type = types[0];
+
+                if (!type) {
+                    self.ids  = found;
+                    self.busy = false;
+
+                    Lampa.Storage.set(ADULT, {time: Date.now(), ids: keys(found)});
+
+                    return Store.listener.send('change', {card: null, key: '', where: 'adult'});
+                }
+
+                net.timeout(15000);
+                net.silent(tmdbUrl('discover/' + type + '?with_genres=16&with_original_language=ja&include_adult=false&sort_by=vote_count.desc&' + adultRule(type), 'page=' + page), function (json) {
+                    (json.results || []).forEach(function (card) { found[type + ':' + card.id] = 1; });
+
+                    if (page < Math.min(json.total_pages || 1, 60)) page++;
+                    else {
+                        types.shift();
+                        page = 1;
+                    }
+
+                    setTimeout(next, 150);
+                }, function () {
+                    // Неполный перечень не сохраняем: попробуем при следующем запуске
+                    self.busy = false;
+                });
+            })();
+        }
+    };
 
     /* ------------------------------ Новые серии ------------------------------ */
 
@@ -1033,7 +1113,9 @@
         var view = node.find('.card__view');
         var html = '';
 
-        view.find('.ahub-badges').remove();
+        view.find('.ahub-badges,.ahub-age').remove();
+
+        if (Adult.has(card)) view.append('<div class="ahub-age">18+</div>');
 
         MARKS.forEach(function (where) {
             if (Store.has(where, card)) html += '<div class="ahub-badge ahub-badge--' + where + '">' + ICONS[where] + '</div>';
@@ -1182,11 +1264,15 @@
         }
 
         function genresRow(done) {
-            done(tilesRow(t('genres'), GENRES.map(function (genre) {
+            var adult = !Adult.allowed() ? [] : [{title: '18+', onEnter: function () {
+                openCatalog({age: '18'}, t('adult_title'));
+            }}];
+
+            done(tilesRow(t('genres'), adult.concat(GENRES.map(function (genre) {
                 return {title: t('g_' + genre.id), onEnter: function () {
                     openCatalog({genres: [genre.id], type: genre.tv ? 'tv' : 'movie'});
                 }};
-            })));
+            }))));
         }
 
         function yearsRow(done) {
@@ -1281,8 +1367,12 @@
                     return;
                 }
 
-                // Очистка целого списка
+                // Очистка целого списка или обновление перечня 18+
                 if (!e.card) {
+                    line.items.forEach(function (item) {
+                        if (item.data && item.data.id) badges(item.data, item.render(), line.data.options);
+                    });
+
                     line.data.results.slice().forEach(function (card) {
                         if (!line.data.keep(card)) removeFromLine(line, keyOf(card));
                     });
@@ -1476,6 +1566,12 @@
             if (filter.type === 'tv') {
                 button(t('f_status'), filter.status ? t('st_' + filter.status) : t('any'), function () {
                     choose(t('f_status'), [['', t('any')], ['airing', t('st_airing')], ['ended', t('st_ended')]], 'status');
+                });
+            }
+
+            if (Adult.allowed()) {
+                button(t('f_age'), filter.age ? '18+' : t('any'), function () {
+                    choose(t('f_age'), [['', t('any')], ['18', '18+']], 'age');
                 });
             }
 
@@ -1972,6 +2068,7 @@
             '.ahub-badge--dislike{background:#5c5f66}' +
             '.ahub-badge--watched{background:#2b8a3e}' +
             '.ahub-badge--later{background:#1864ab}' +
+            '.ahub-age{position:absolute;right:.5em;top:.5em;z-index:2;padding:.25em .5em;border-radius:.4em;background:#c92a2a;color:#fff;font-size:.95em;font-weight:600;line-height:1.2}' +
             '.ahub-dim .card__img{opacity:.35}' +
             '.ahub-seen{position:absolute;left:0;right:0;bottom:0;padding:.5em;font-size:.95em;text-align:left;background:rgba(0,0,0,.75);border-radius:0 0 1em 1em}' +
             '.ahub-seen--new{background:#d6336c;font-weight:600}' +
@@ -2003,6 +2100,7 @@
         addSettings();
         addMenu();
         News.init();
+        Adult.init();
 
         Lampa.Component.add(HUB, Hub);
         Lampa.Component.add(GRID, Grid);
