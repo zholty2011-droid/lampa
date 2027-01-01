@@ -10,7 +10,7 @@
     if (window.anime_hub_ready) return;
     window.anime_hub_ready = true;
 
-    var VERSION   = '1.3.1';
+    var VERSION   = '1.3.2';
     var STORE     = 'anime_hub_data';
     var HIDE      = 'anime_hub_hide';
     var HUB       = 'anime_hub';
@@ -1240,12 +1240,18 @@
             };
         }
 
+        function adultTile() {
+            return {title: '18+', onEnter: function () { openCatalog({age: '18'}, t('adult_title')); }};
+        }
+
         function menuRow(done) {
             var tiles = [
                 {title: t('catalog'), icon: ICONS.catalog, onEnter: function () { openCatalog(); }},
                 {title: t('search'), icon: ICONS.search, onEnter: function () { openSearch(); }},
                 {title: t('recs_short'), icon: ICONS.recs, onEnter: openRecs}
             ];
+
+            if (Adult.allowed()) tiles.splice(1, 0, adultTile());
 
             LISTS.forEach(function (where) {
                 tiles.push({title: t(where), icon: ICONS[where], where: where, count: Store.list(where).length, onEnter: function () { openList(where); }});
@@ -1268,9 +1274,7 @@
         }
 
         function genresRow(done) {
-            var adult = !Adult.allowed() ? [] : [{title: '18+', onEnter: function () {
-                openCatalog({age: '18'}, t('adult_title'));
-            }}];
+            var adult = Adult.allowed() ? [adultTile()] : [];
 
             done(tilesRow(t('genres'), adult.concat(GENRES.map(function (genre) {
                 return {title: t('g_' + genre.id), onEnter: function () {
